@@ -169,6 +169,14 @@ app.post('/api/customers', asyncHandler(async (req, res) => {
   if (!Name || !Phone) {
     return res.status(400).json({ error: 'Name and Phone are required.' });
   }
+  const normalizePhone = (p) => String(p ?? '').replace(/\D/g, '');
+  const existingCustomers = await getAll('Customers');
+  const duplicate = existingCustomers.find(c => normalizePhone(c.Phone) === normalizePhone(Phone));
+  if (duplicate) {
+    return res.status(409).json({
+      error: `Customer already exists with contact number ${duplicate.Phone}: ${duplicate.Name}.`
+    });
+  }
   const Customer_ID = await generateID('Customers', 'CUST', 'Customer_ID');
   const newCustomer = {
     Customer_ID,
@@ -518,17 +526,17 @@ app.delete('/api/salaries/:id', asyncHandler(async (req, res) => {
 }));
 
 // ==========================================
-// STATIC FRONTEND SERVING
+// STATIC washanddryhub-admin SERVING
 // ==========================================
 const __dirname = path.resolve();
-app.use(express.static(path.join(__dirname, '../frontend/dist')));
+app.use(express.static(path.join(__dirname, '../washanddryhub-admin/dist')));
 
 // Catch-all route to serve the built React index.html for client-side routing
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api')) {
     return next(); // Pass API 404s
   }
-  res.sendFile(path.join(__dirname, '../frontend/dist/index.html'));
+  res.sendFile(path.join(__dirname, '../washanddryhub-admin/dist/index.html'));
 });
 
 // ==========================================
