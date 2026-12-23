@@ -13,6 +13,7 @@ import {
   backupDatabase,
   FileLockError
 } from './db.js';
+import { login, logout, requireAuth, requireAdmin } from './auth.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -32,6 +33,28 @@ try {
 const asyncHandler = (fn) => (req, res, next) => {
   Promise.resolve(fn(req, res, next)).catch(next);
 };
+
+// ==========================================
+// AUTHENTICATION
+// ==========================================
+app.post('/api/login', (req, res) => {
+  const { username, password } = req.body || {};
+  const result = login(typeof username === 'string' ? username : '', typeof password === 'string' ? password : '');
+  if (!result) return res.status(401).json({ error: 'Invalid username or password.' });
+  res.json(result);
+});
+
+// Everything below under /api requires a valid session
+app.use('/api', requireAuth);
+
+app.post('/api/logout', (req, res) => {
+  logout(req.user.token);
+  res.json({ success: true });
+});
+
+// Dashboard and Staff Salaries are admin-only
+app.use('/api/dashboard', requireAdmin);
+app.use('/api/salaries', requireAdmin);
 
 // ==========================================
 // 1. DASHBOARD ANALYTICS ENDPOINT
@@ -127,13 +150,22 @@ app.get('/api/dashboard', asyncHandler(async (req, res) => {
   const pendingOrders = periodOrders.filter(o => o.Status !== 'Delivered').length;
   const newCustomers = customers.filter(c => matchesPeriod(customerDate(c))).length;
 
-  // Category breakdown limited to orders in the period
-  const periodOrderIds = new Set(periodOrders.map(o => o.Order_ID));
+  // Category breakdown limited to orders in the period, using the final amount
+  // after discount: each order's Total_Amount is split across its items in
+  // proportion to their (gross) subtotals.
+  const orderById = new Map(periodOrders.map(o => [o.Order_ID, o]));
+  const grossByOrder = {};
+  items.forEach(item => {
+    if (!orderById.has(item.Order_ID)) return;
+    grossByOrder[item.Order_ID] = (grossByOrder[item.Order_ID] || 0) + num(item.Subtotal);
+  });
   const categoryBreakdown = {};
   items.forEach(item => {
-    if (!periodOrderIds.has(item.Order_ID)) return;
+    const order = orderById.get(item.Order_ID);
+    if (!order || !grossByOrder[item.Order_ID]) return;
     const category = item.Category || 'Other';
-    categoryBreakdown[category] = (categoryBreakdown[category] || 0) + num(item.Subtotal);
+    const netShare = num(item.Subtotal) * (num(order.Total_Amount) / grossByOrder[item.Order_ID]);
+    categoryBreakdown[category] = (categoryBreakdown[category] || 0) + netShare;
   });
 
   res.json({
